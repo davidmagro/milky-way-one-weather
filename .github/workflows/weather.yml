@@ -1,0 +1,52 @@
+name: Forecast data
+
+# Builds the free cloud forecast for Milky Way One Astro Weather and publishes it on GitHub Pages.
+# This repository is public, so GitHub runs it at no cost.
+on:
+  schedule:
+    - cron: "40 4,10,16,22 * * *"   # after each new GFS and ECMWF run is published (UTC)
+  workflow_dispatch:
+
+permissions:
+  contents: write    # monthly keep-alive commit, so GitHub keeps the schedule switched on
+  pages: write
+  id-token: write
+
+concurrency:
+  group: weather
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install eccodes==2.50.1 numpy pillow
+      - name: Cut GFS and ECMWF AI cloud tiles
+        continue-on-error: true
+        run: python scripts/build_tiles.py site/wx
+      - name: Build the cloud map
+        continue-on-error: true
+        run: python scripts/build_map.py site/wx/map
+      - name: Check there is something to publish
+        run: test -f site/wx/index.json -o -f site/wx/map/index.json && cp index.html site/ && touch site/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+      - name: Monthly keep-alive
+        if: github.event_name == 'schedule'
+        run: |
+          if [ "$(date -u +%d)" = "01" ] && [ "$(date -u +%H)" = "04" ]; then
+            date -u > last-run.txt
+            git config user.name "github-actions[bot]"
+            git config user.email "41898499+github-actions[bot]@users.noreply.github.com"
+            git add last-run.txt && git commit -m "Keep the schedule alive" && git push
+          fi
